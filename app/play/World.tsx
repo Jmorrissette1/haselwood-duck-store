@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { Color, Float32BufferAttribute, PlaneGeometry } from "three";
 import BaseCamp, { CAMP_OBSTACLES } from "./BaseCamp";
+import Lookout, { LOOKOUT_OBSTACLES } from "./Lookout";
 
 type Point2 = [number, number];
 type Point3 = [number, number, number];
@@ -16,7 +17,7 @@ const TRAILS: Point2[][] = [
     [27, 15],
     [30, 0],
     [25, -17],
-    [12, -28],
+    [12, -20],
     [0, -26],
   ],
 
@@ -54,6 +55,22 @@ const CLEARINGS: Point3[] = [
 ];
 
 // Shared by the landscape, Jeep, camera, and collectibles.
+// Smooth transition between two values.
+function smoothStep(start: number, end: number, value: number) {
+  const t = Math.max(0, Math.min(1, (value - start) / (end - start)));
+  return t * t * (3 - 2 * t);
+}
+
+// A steep drop behind the lookout fence.
+// The fence is at Z = -25; the drop starts beyond it.
+function cliffDepth(x: number, z: number) {
+  const leftBlend = smoothStep(7, 17, x);
+  const rightBlend = 1 - smoothStep(33, 43, x);
+  const dropBlend = smoothStep(26, 31, -z);
+
+  return 13 * leftBlend * rightBlend * dropBlend;
+}
+
 export function getGroundHeight(x: number, z: number) {
   const rollingGround = Math.sin(x * 0.065) * Math.cos(z * 0.06) * 1.2;
 
@@ -61,10 +78,26 @@ export function getGroundHeight(x: number, z: number) {
 
   const westernHill = 4 * Math.exp(-((x + 27) ** 2 + (z - 3) ** 2) / 240);
 
-  // Keep the spawn point level, blending into the surrounding hills.
   const campBlend = 1 - Math.exp(-(x * x + (z - 26) ** 2) / 120);
 
-  return (rollingGround + easternHill + westernHill) * campBlend;
+  const originalHeight =
+    (rollingGround + easternHill + westernHill) * campBlend;
+
+  return originalHeight;
+}
+
+// Keep the Jeep and its front wheels away from the drop.
+// The valley is scenery for this first version.
+export function canDriveAt(x: number, z: number) {
+  const padding = 2.2;
+
+  return (
+    cliffDepth(x, z) < 0.15 &&
+    cliffDepth(x + padding, z) < 0.15 &&
+    cliffDepth(x - padding, z) < 0.15 &&
+    cliffDepth(x, z + padding) < 0.15 &&
+    cliffDepth(x, z - padding) < 0.15
+  );
 }
 
 function distanceToSegment(x: number, z: number, start: Point2, end: Point2) {
@@ -109,7 +142,11 @@ export const ROCKS: Point3[] = [
   [-10, -6, 2.2],
 ];
 
-export const OBSTACLES: Point3[] = [...ROCKS, ...CAMP_OBSTACLES];
+export const OBSTACLES: Point3[] = [
+  ...ROCKS,
+  ...CAMP_OBSTACLES,
+  ...LOOKOUT_OBSTACLES,
+];
 
 // X, Z, scale. Keep the main trails free of tree trunks.
 const TREE_CANDIDATES: Point3[] = [
@@ -148,7 +185,18 @@ export default function Terrain() {
 
       positions.setY(index, getGroundHeight(x, z));
 
-      color.set(isOnTrail(x, z) ? "#cba36b" : "#839d60");
+      // Measure how steep the ground is in each direction.
+      const slopeX =
+        (getGroundHeight(x + 0.75, z) - getGroundHeight(x - 0.75, z)) / 1.5;
+
+      const slopeZ =
+        (getGroundHeight(x, z + 0.75) - getGroundHeight(x, z - 0.75)) / 1.5;
+
+      const isRockFace = Math.hypot(slopeX, slopeZ) > 0.75;
+
+      color.set(
+        isRockFace ? "#7c8075" : isOnTrail(x, z) ? "#cba36b" : "#839d60",
+      );
 
       // Subtle, repeatable variation across the ground.
       color.multiplyScalar(0.97 + Math.sin(x * 0.4 + z * 0.3) * 0.03);
@@ -195,6 +243,7 @@ export default function Terrain() {
       {TREES.map(([x, z, scale], index) => (
         <group
           key={`tree-${index}`}
+          name={`world-tree-${index}`}
           position={[x, getGroundHeight(x, z), z]}
           scale={scale}
         >
@@ -217,6 +266,7 @@ export default function Terrain() {
 
       {/* Yellow base-camp marker. */}
       <BaseCamp groundHeight={getGroundHeight} />
+      <Lookout groundHeight={getGroundHeight} />
     </group>
   );
 }

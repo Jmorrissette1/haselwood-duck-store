@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import DuckCollectibles, { TOTAL_DUCKS } from "./DuckCollectibles";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Group, OrthographicCamera, Vector3 } from "three";
+import TreeDust from "./TreeDust";
 import Terrain, { OBSTACLES, TREES, getGroundHeight, isOnTrail } from "./World";
 
 type Point3 = [number, number, number];
@@ -202,6 +203,8 @@ function DrivingScene({
 }) {
   const jeepRef = useRef<Group>(null);
   const lastResetId = useRef(0);
+  const flagBroken = useRef(false);
+  const brokenTrees = useRef(new Set<number>());
   const car = useRef({ x: 0, z: 26, angle: -Math.PI / 2, speed: 0 });
 
   const follow = useRef(new Vector3(0, 0, 26));
@@ -232,6 +235,7 @@ function DrivingScene({
 
   useFrame((state, delta) => {
     const camera = state.camera;
+    const flag = state.scene.getObjectByName("lookout-flag");
     const jeep = jeepRef.current;
 
     if (!jeep) return;
@@ -248,6 +252,21 @@ function DrivingScene({
 
       follow.current.set(0, 0, 26);
       lastResetId.current = input.resetId;
+      flagBroken.current = false;
+
+      if (flag) {
+        flag.rotation.z = 0;
+      }
+      // Stand every knocked-down tree back up.
+      brokenTrees.current.forEach((index) => {
+        const tree = state.scene.getObjectByName(`world-tree-${index}`);
+
+        if (tree) {
+          tree.rotation.set(0, 0, 0);
+        }
+      });
+
+      brokenTrees.current.clear();
     }
 
     if (input.active) {
@@ -277,13 +296,97 @@ function DrivingScene({
       const nextX = vehicle.x - Math.sin(vehicle.angle) * vehicle.speed * dt;
       const nextZ = vehicle.z - Math.cos(vehicle.angle) * vehicle.speed * dt;
 
-      const hitsObstacle = OBSTACLES.some(
-        ([x, z, radius]) => Math.hypot(nextX - x, nextZ - z) < radius + 1.8,
-      );
+      // Find the collision entry belonging to the flagpole.
+      const flagObstacle = flag
+        ? OBSTACLES.find(
+            ([x, z]) =>
+              Math.abs(x - flag.position.x) < 0.01 &&
+              Math.abs(z - flag.position.z) < 0.01,
+          )
+        : undefined;
 
-      const hitsTree = TREES.some(
-        ([x, z, scale]) => Math.hypot(nextX - x, nextZ - z) < 0.5 * scale + 1.8,
-      );
+      // Bumping the pole knocks it over.
+      if (flag && flagObstacle && !flagBroken.current) {
+        const [x, z, radius] = flagObstacle;
+        const touchingFlag = Math.hypot(nextX - x, nextZ - z) < radius + 1.8;
+
+        if (touchingFlag) {
+          flagBroken.current = true;
+          flag.rotation.z = -Math.PI / 2;
+        }
+      }
+
+      // Check the remaining solid obstacles.
+      const hitsObstacle = OBSTACLES.some((obstacle) => {
+        // A knocked-down flag no longer blocks the Jeep.
+        if (flagBroken.current && obstacle === flagObstacle) {
+          return false;
+        }
+
+        const [x, z, radius] = obstacle;
+        const clearance = radius + 1.8;
+
+        const currentDistance = Math.hypot(vehicle.x - x, vehicle.z - z);
+
+        const nextDistance = Math.hypot(nextX - x, nextZ - z);
+
+        if (nextDistance >= clearance) {
+          return false;
+        }
+
+        // If already overlapping, allow movement out of the obstacle.
+        if (currentDistance < clearance) {
+          return nextDistance < currentDistance - 0.0001;
+        }
+
+        return true;
+      });
+
+      // Small trees can be knocked down.
+      // A scale of 1 or less counts as a small tree.
+      TREES.forEach(([x, z, scale], index) => {
+        if (scale > 1 || brokenTrees.current.has(index)) {
+          return;
+        }
+
+        const touchingTree =
+          Math.hypot(nextX - x, nextZ - z) < 0.5 * scale + 1.8;
+
+        if (!touchingTree) return;
+
+        const tree = state.scene.getObjectByName(`world-tree-${index}`);
+        if (!tree) return;
+
+        // Reverse movement knocks the tree in the opposite direction.
+        const fallDirection = vehicle.angle + (vehicle.speed < 0 ? Math.PI : 0);
+
+        tree.rotation.set(0, fallDirection, 0, "YXZ");
+
+        brokenTrees.current.add(index);
+      });
+
+      // Standing trees still use collision checks.
+      const hitsTree = TREES.some(([x, z, scale], index) => {
+        if (brokenTrees.current.has(index)) {
+          return false;
+        }
+
+        const clearance = 0.5 * scale + 1.8;
+        const currentDistance = Math.hypot(vehicle.x - x, vehicle.z - z);
+
+        const nextDistance = Math.hypot(nextX - x, nextZ - z);
+
+        if (nextDistance >= clearance) {
+          return false;
+        }
+
+        // Allow the Jeep to escape an existing overlap.
+        if (currentDistance < clearance) {
+          return nextDistance < currentDistance - 0.0001;
+        }
+
+        return true;
+      });
 
       if (hitsObstacle || hitsTree || Math.hypot(nextX, nextZ) > 57) {
         vehicle.speed = 0;
@@ -294,6 +397,16 @@ function DrivingScene({
     } else {
       vehicle.speed = 0;
     }
+    const fallDuration = 0.6;
+    const finalTilt = -Math.PI / 2;
+    const fallStep = (Math.PI / 2 / fallDuration) * dt;
+
+    brokenTrees.current.forEach((index) => {
+      const tree = state.scene.getObjectByName(`world-tree-${index}`);
+      if (!tree) return;
+
+      tree.rotation.x = Math.max(finalTilt, tree.rotation.x - fallStep);
+    });
 
     const groundHeight = getGroundHeight(vehicle.x, vehicle.z);
 
@@ -363,6 +476,7 @@ function DrivingScene({
       />
 
       <Terrain />
+      <TreeDust brokenTrees={brokenTrees} />
 
       <DuckCollectibles
         vehicleRef={jeepRef}

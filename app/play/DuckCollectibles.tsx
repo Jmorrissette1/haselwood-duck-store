@@ -4,11 +4,12 @@ import { useRef, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Group } from "three";
 import { getGroundHeight } from "./World";
+import { LOOKOUT_DUCK } from "./Lookout";
 
 // X and Z positions. Some ducks require leaving the dirt loop.
 const DUCK_SPOTS: [number, number][] = [
   [26, 0],
-  [0, -26],
+  LOOKOUT_DUCK,
   [-26, 0],
   [0, 34],
   [14, 12],

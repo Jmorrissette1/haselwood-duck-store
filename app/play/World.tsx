@@ -6,6 +6,13 @@ import BaseCamp, { CAMP_OBSTACLES } from "./BaseCamp";
 import Lookout, { LOOKOUT_OBSTACLES } from "./Lookout";
 import CliffFace, { VALLEY_FLOOR_Y } from "./CliffFace";
 import { getCliffEdgeX } from "./worldBounds";
+import River, {
+	BRIDGE,
+	BRIDGE_OBSTACLES,
+	getRiverDistance,
+	getRiverTerrainHeight,
+	isOnBridge,
+} from "./River";
 
 type Point2 = [number, number];
 type Point3 = [number, number, number];
@@ -91,10 +98,11 @@ function cliffDepth(x: number, z: number) {
 	return 13 * leftBlend * rightBlend * dropBlend;
 }
 
-export function getGroundHeight(x: number, z: number) {
+function getTerrainHeight(x: number, z: number) {
 	if (x > getCliffEdgeX(z)) {
 		return VALLEY_FLOOR_Y;
 	}
+
 	const rollingGround = Math.sin(x * 0.065) * Math.cos(z * 0.06) * 1.2;
 
 	const easternHill = 6.5 * Math.exp(-((x - 25) ** 2 + (z + 17) ** 2) / 280);
@@ -106,7 +114,16 @@ export function getGroundHeight(x: number, z: number) {
 	const originalHeight =
 		(rollingGround + easternHill + westernHill) * campBlend;
 
-	return originalHeight;
+	return getRiverTerrainHeight(x, z, originalHeight);
+}
+
+// Driving and collectibles follow the bridge deck when above it.
+export function getGroundHeight(x: number, z: number) {
+	if (isOnBridge(x, z)) {
+		return BRIDGE.height;
+	}
+
+	return getTerrainHeight(x, z);
 }
 
 // Keep the Jeep and its front wheels away from the drop.
@@ -169,6 +186,7 @@ export const OBSTACLES: Point3[] = [
 	...ROCKS,
 	...CAMP_OBSTACLES,
 	...LOOKOUT_OBSTACLES,
+	...BRIDGE_OBSTACLES,
 ];
 
 // X, Z, scale. Keep the main trails free of tree trunks.
@@ -197,7 +215,7 @@ const TREE_CANDIDATES: Point3[] = [
 ];
 
 export const TREES: Point3[] = TREE_CANDIDATES.filter(
-	([x, z]) => !isOnTrail(x, z),
+	([x, z]) => !isOnTrail(x, z) && getRiverDistance(x, z) > 9,
 );
 
 export default function Terrain() {
@@ -221,7 +239,7 @@ export default function Terrain() {
 			const x = Math.min(edgeX, -120 + progress * (edgeX + 120));
 
 			positions.setX(index, x);
-			positions.setY(index, getGroundHeight(x, z));
+			positions.setY(index, getTerrainHeight(x, z));
 
 			color.set(isOnTrail(x, z) ? "#cba36b" : "#839d60");
 
@@ -302,7 +320,7 @@ export default function Terrain() {
 				</group>
 			))}
 
-			{/* Yellow base-camp marker. */}
+			<River />
 			<BaseCamp groundHeight={getGroundHeight} />
 			<Lookout groundHeight={getGroundHeight} />
 		</group>

@@ -7,6 +7,7 @@ import { Box3, Group, OrthographicCamera, Vector3 } from "three";
 import TreeDust from "./TreeDust";
 import Terrain, { OBSTACLES, TREES, getGroundHeight, isOnTrail } from "./World";
 import { canDriveAt, getCliffEdgeX, isInsideWorld } from "./worldBounds";
+import { isRiverBlocked } from "./River";
 
 type Point3 = [number, number, number];
 
@@ -474,7 +475,12 @@ function DrivingScene({
 				return true;
 			});
 
-			if (hitsObstacle || hitsTree || !isInsideWorld(nextX, nextZ)) {
+			if (
+				hitsObstacle ||
+				hitsTree ||
+				!isInsideWorld(nextX, nextZ) ||
+				isRiverBlocked(nextX, nextZ)
+			) {
 				vehicle.speed = 0;
 			} else if (!canDriveAt(nextX, nextZ)) {
 				const landingX = getCliffEdgeX(vehicle.z) + 3;
